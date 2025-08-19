@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Sender • Video Room</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<header><h2>Video Room — Sender</h2></header>
+<div class="container grid">
+  <div class="card">
+    <h3>Create or Join a Room</h3>
+    <p id="roomInfo"></p>
+    <div id="links" class="grid"></div>
+    <small>Share the <b>Receiver Link</b> with the person who will record the video.</small>
+  </div>
+
+  <div class="card">
+    <h3>Live Status</h3>
+    <div class="status" id="status">Waiting for receiver…</div>
+  </div>
+
+  <div class="card">
+    <h3>Uploaded Videos</h3>
+    <div id="videos" class="grid"></div>
+  </div>
+</div>
+
+<script type="module">
+  // 🔧 Paste your Firebase config here
+  const firebaseConfig = {
+    apiKey: "PASTE_YOURS",
+    authDomain: "PASTE_YOURS",
+    databaseURL: "PASTE_YOURS",
+    projectId: "PASTE_YOURS",
+    storageBucket: "PASTE_YOURS",
+    messagingSenderId: "PASTE_YOURS",
+    appId: "PASTE_YOURS"
+  };
+
+  // Firebase (CDN, modular SDK)
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+  import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+  import { getDatabase, ref, onValue, set, push } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth(app);
+  const db = getDatabase(app);
+
+  // Room handling
+  const url = new URL(location.href);
+  let roomId = url.searchParams.get("room");
+  if (!roomId) { roomId = crypto.randomUUID(); history.replaceState({}, "", `?room=${roomId}`); }
+  document.getElementById("roomInfo").innerHTML = `Room ID: <b>${roomId}</b>`;
+
+  const receiverLink = `${location.origin}${location.pathname.replace('sender.html','record.html')}?room=${roomId}`;
+  const senderLink   = `${location.origin}${location.pathname}?room=${roomId}`;
+
+  document.getElementById("links").innerHTML = `
+    <div><b>Sender Link:</b><div class="link">${senderLink}</div></div>
+    <div><b>Receiver Link:</b><div class="link">${receiverLink}</div></div>
+  `;
+
+  // Auth
+  await signInAnonymously(auth);
+
+  // Live status listener
+  const statusEl = document.getElementById("status");
+  onValue(ref(db, `rooms/${roomId}/status`), (snap) => {
+    statusEl.textContent = "Status: " + (snap.val() || "Waiting…");
+  });
+
+  // New video listener
+  const videosWrap = document.getElementById("videos");
+  onValue(ref(db, `rooms/${roomId}/videos`), (snap) => {
+    videosWrap.innerHTML = "";
+    const data = snap.val() || {};
+    const items = Object.values(data).sort((a,b)=> (a.ts||0)-(b.ts||0));
+    items.forEach(item => {
+      const card = document.createElement("div");
+      card.className = "card";
+      card.innerHTML = `
+        <video controls src="${item.url}"></video>
+        <small>Uploaded: ${new Date(item.ts||Date.now()).toLocaleString()}</small>
+      `;
+      videosWrap.appendChild(card);
+    });
+  });
+</script>
+</body>
+</html>

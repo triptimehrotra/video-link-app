@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Receiver • Record & Upload</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<header><h2>Record & Upload — Receiver</h2></header>
+<div class="container grid">
+  <div class="card">
+    <video id="preview" autoplay muted playsinline></video>
+    <div style="margin-top:12px;">
+      <button class="btn" id="start">Start Recording</button>
+      <button class="btn" id="stop" disabled>Stop & Upload</button>
+    </div>
+    <div class="status" id="status">Status: Ready</div>
+    <small>Grant camera & mic permission when asked. Works best in Chrome/Edge, over HTTPS.</small>
+  </div>
+</div>
+
+<script type="module">
+  // 🔧 Paste your Firebase config here (same as sender.html)
+  const firebaseConfig = {
+    apiKey: "PASTE_YOURS",
+    authDomain: "PASTE_YOURS",
+    databaseURL: "PASTE_YOURS",
+    projectId: "PASTE_YOURS",
+    storageBucket: "PASTE_YOURS",
+    messagingSenderId: "PASTE_YOURS",
+    appId: "PASTE_YOURS"
+  };
+
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+  import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+  import { getDatabase, ref, set, push } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+  import { getStorage, ref as sref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js";
+
+  const app = initializeApp(firebaseConfig);
+  const auth = getAuth(app);
+  const db = getDatabase(app);
+  const storage = getStorage(app);
+
+  const url = new URL(location.href);
+  const roomId = url.searchParams.get("room");
+  const statusEl = document.getElementById("status");
+  if (!roomId) {
+    statusEl.textContent = "Missing room ID in URL. Ask the sender for the correct link.";
+    document.getElementById("start").disabled = true;
+  }
+
+  await signInAnonymously(auth);
+
+  // Camera setup
+  const preview = document.getElementById("preview");
+  const startBtn = document.getElementById("start");
+  const stopBtn  = document.getElementById("stop");
+  let mediaRecorder, chunks = [];
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    preview.srcObject = stream;
+    mediaRecorder = new MediaRecorder(stream);
+    mediaRecorder.ondataavailable = e => chunks.push(e.data);
+    mediaRecorder.onstart = () => set(ref(db, `rooms/${roomId}/status`), "recording");
+    mediaRecorder.onstop  = uploadVideo;
+  } catch (e) {
+    statusEl.textContent = "Camera/Mic access denied. Please allow permissions and refresh.";
+  }
+
+  startBtn.onclick = () => {
+    chunks = [];
+    mediaRecorder.start();
+    startBtn.disabled = true;
+    stopBtn.disabled = false;
+    statusEl.textContent = "Status: Recording…";
+  };
+
+  stopBtn.onclick = () => {
+    mediaRecorder.stop();
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+  };
+
+  async function uploadVideo() {
+    statusEl.textContent = "Status: Uploading…";
+    await set(ref(db, `rooms/${roomId}/status`), "uploading");
+
+    const blob = new Blob(chunks, { type: "video/webm" });
+    const filename = `${Date.now()}.webm`;
+    const videoRef = sref(storage, `videos/${roomId}/${filename}`);
+
+    try {
+      await uploadBytes(videoRef, blob);
+      const url = await getDownloadURL(videoRef);
+
+      await push(ref(db, `rooms/${roomId}/videos`), { url, ts: Date.now() });
+      await set(ref(db, `rooms/${roomId}/status`), "completed");
+
+      statusEl.textContent = "Status: Uploaded ✅";
+      chunks = [];
+    } catch (err) {
+      statusEl.textContent = "Upload failed. Try again.";
+      await set(ref(db, `rooms/${roomId}/status`), "error");
+    }
+  }
+</script>
+</body>
+</html>
